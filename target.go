@@ -25,9 +25,6 @@ type Target struct {
 	hashes map[string][]byte
 }
 
-// newTarget returns an error for a description that [Target.Verify] could not
-// check: a negative length, no hashes, or an algorithm other than sha256 and
-// sha512. A mirror then learns this before it fetches the archive.
 func newTarget(path string, target *metadata.TargetFiles) (*Target, error) {
 	if len(target.Hashes) == 0 {
 		return nil, &metadata.ErrLengthOrHashMismatch{Msg: "hashes must not be empty for target files"}
