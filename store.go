@@ -19,18 +19,19 @@ import (
 // stored. Any other error is a storage failure and aborts the call that needed
 // it: treating it as an empty store could discard rollback protection.
 // Persist must make the record durable, and must not leave a partial record
-// behind if it fails. A repository serializes its own calls, but processes
-// that share records must serialize refreshes of one repository themselves.
+// behind if it fails. A Repository serializes its own calls only. Repository
+// values that share records, whether in one process or several, must serialize
+// refreshes themselves: a slower refresh can Persist an older timestamp or root
+// over a newer one, which lowers the version that rollback checks compare against.
 type Store interface {
 	Load(ctx context.Context, repository, role string) ([]byte, error)
 	Persist(ctx context.Context, repository, role string, data []byte) error
 }
 
 // NewWithStore is like [New] but keeps trusted metadata in store instead of a
-// directory, including the root as it rotates. [Repository.Verify] and
-// [Repository.Target] need no files. [Repository.Download] still has go-tuf
-// write the target to disk, so it uses a temporary directory that is removed
-// before it returns; use Target and [Target.Verify] to avoid local files.
+// directory, including the root as it rotates. [Repository.Verify] needs no
+// files. [Repository.Download] still has go-tuf write the target to disk, so it
+// uses a temporary directory that is removed before it returns.
 func NewWithStore(baseURL string, root []byte, store Store, client *http.Client) (*Repository, error) {
 	if store == nil {
 		return nil, errors.New("metadata store required")

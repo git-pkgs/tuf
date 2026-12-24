@@ -183,27 +183,32 @@ func TestStoreFailuresAreNotTreatedAsEmpty(t *testing.T) {
 func TestStoreInterruptedWritesFailTheCall(t *testing.T) {
 	data := []byte("signed")
 	f := newFixture(t, data)
-	store := newMemStore()
 	ctx := t.Context()
 	boom := errors.New("write interrupted")
+	roles := []string{"root", "timestamp", "snapshot", "targets"}
 
-	for _, role := range []string{"root", "timestamp", "snapshot", "targets"} {
-		store.persistErr[role] = boom
-		if err := f.openWith(t, newMemStore2(store)).Verify(ctx, targetName, data); !errors.Is(err, boom) {
-			t.Errorf("a failed write of %s returned %v, want the storage error", role, err)
-		}
-		delete(store.persistErr, role)
+	for i, role := range roles {
+		t.Run(role, func(t *testing.T) {
+			store := newMemStore()
+			store.persistErr[role] = boom
+			if err := f.openWith(t, store).Verify(ctx, targetName, data); !errors.Is(err, boom) {
+				t.Fatalf("a failed write of %s returned %v, want the storage error", role, err)
+			}
+			// Roles persisted before the failure stay; the failed one and later ones are absent.
+			for j, other := range roles {
+				found := false
+				for r := range store.records {
+					found = found || r.role == other
+				}
+				if found != (j < i) {
+					t.Errorf("after a failed write of %s, %s stored = %v, want %v", role, other, found, j < i)
+				}
+			}
+			// Retrying against the same, partly written store succeeds once the failure clears.
+			delete(store.persistErr, role)
+			check(t, f.openWith(t, store).Verify(ctx, targetName, data))
+		})
 	}
-	check(t, f.openWith(t, store).Verify(ctx, targetName, data))
-}
-
-// newMemStore2 returns a store with the same failures as s and no records.
-func newMemStore2(s *memStore) *memStore {
-	n := newMemStore()
-	for role, err := range s.persistErr {
-		n.persistErr[role] = err
-	}
-	return n
 }
 
 func TestStoreDownloadLeavesNoFilesBehind(t *testing.T) {

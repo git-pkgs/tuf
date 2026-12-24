@@ -38,15 +38,15 @@ func New(baseURL string, root []byte, dir string, client *http.Client) (*Reposit
 	return &Repository{cfg: cfg}, nil
 }
 
-// newConfig validates the arguments shared by every constructor. The id names
-// the repository's state: it changes with the metadata URL or the initial root.
+// The returned id names the repository's state: it changes with the metadata
+// URL or the initial root.
 func newConfig(baseURL string, root []byte, client *http.Client) (*config.UpdaterConfig, string, error) {
 	u, err := url.Parse(baseURL)
 	if err != nil || u.Host == "" || (u.Scheme != "https" && u.Scheme != "http") || u.RawQuery != "" || u.Fragment != "" {
 		return nil, "", errors.New("invalid TUF metadata URL")
 	}
 	if len(root) == 0 {
-		return nil, "", errors.New("trusted root and state directory required")
+		return nil, "", errors.New("trusted root required")
 	}
 	cfg, err := config.New(baseURL, append([]byte(nil), root...))
 	if err != nil {
@@ -61,16 +61,7 @@ func newConfig(baseURL string, root []byte, client *http.Client) (*config.Update
 }
 
 func (r *Repository) refresh(ctx context.Context) (*updater.Updater, error) {
-	return r.refreshWithTargets(ctx, "")
-}
-
-// refreshWithTargets is refresh with a directory for downloaded targets, which
-// a repository backed by a Store does not otherwise have.
-func (r *Repository) refreshWithTargets(ctx context.Context, targets string) (*updater.Updater, error) {
 	cfg := *r.cfg
-	if targets != "" {
-		cfg.LocalTargetsDir = targets
-	}
 	if cfg.MetadataStore == nil {
 		// Resume root rotation at the most recent verified root.
 		root, err := os.ReadFile(filepath.Join(cfg.LocalMetadataDir, "root.json"))
@@ -94,7 +85,7 @@ func (r *Repository) refreshWithTargets(ctx context.Context, targets string) (*u
 func (r *Repository) Download(ctx context.Context, name string) ([]byte, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	var targets string
+	var file string
 	if r.cfg.MetadataStore != nil {
 		// go-tuf writes a downloaded target to a file; keep it out of the caller's way.
 		dir, err := os.MkdirTemp("", "tuf-targets-")
@@ -102,9 +93,9 @@ func (r *Repository) Download(ctx context.Context, name string) ([]byte, error) 
 			return nil, err
 		}
 		defer func() { _ = os.RemoveAll(dir) }()
-		targets = dir
+		file = filepath.Join(dir, "target")
 	}
-	u, err := r.refreshWithTargets(ctx, targets)
+	u, err := r.refresh(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -112,7 +103,7 @@ func (r *Repository) Download(ctx context.Context, name string) ([]byte, error) 
 	if err != nil {
 		return nil, err
 	}
-	_, data, err := u.DownloadTargetContext(ctx, target, "", "")
+	_, data, err := u.DownloadTargetContext(ctx, target, file, "")
 	if err != nil {
 		return nil, err
 	}
