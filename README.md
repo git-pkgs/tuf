@@ -39,6 +39,21 @@ func signingKeys(ctx context.Context) ([]byte, error) {
 
 `Download` fetches the target under `targets/` and checks its length and hashes before returning the bytes. For a file you already have, call `repo.Verify(ctx, path, data)` with the target path and file contents. Both methods refresh metadata online on each call.
 
+To check a large archive from disk or the network without loading it into memory, ask for its authenticated description first and verify a reader against it:
+
+```go
+target, err := repo.Target(ctx, "registry.npmjs.org/keys.json") // or repo.DrupalTarget(ctx, name, version)
+if err != nil {
+	return err
+}
+// target.Path(), target.Length() and target.Hashes() are available before the download starts.
+if err := target.Verify(file); err != nil {
+	return err // do not publish the bytes
+}
+```
+
+`repo.Target` returns an error for a description `Verify` could not check (no hashes, an algorithm other than sha256 or sha512, or a negative length) before you fetch anything. `Verify` succeeds only if the reader holds exactly `Length()` bytes and every hash matches, so a truncated stream, one extra byte or a failed digest is an error. It reads at most one byte past `Length()`. Mismatches are `*metadata.ErrLengthOrHashMismatch`, as for the byte-slice methods, and a failure of the reader itself is returned as it is. The `Target` is a copy, so a metadata refresh during the download cannot change it. Wait for a nil result before publishing the downloaded bytes.
+
 Share a single `Repository` across goroutines and give each process its own state directory. Changing the repository URL or the initial root bytes starts a separate rollback history.
 
 ## npm

@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"sync"
 
+	"github.com/theupdateframework/go-tuf/v2/metadata"
 	"github.com/theupdateframework/go-tuf/v2/metadata/config"
 	"github.com/theupdateframework/go-tuf/v2/metadata/updater"
 )
@@ -87,15 +88,30 @@ func (r *Repository) Download(ctx context.Context, name string) ([]byte, error) 
 
 // Verify checks bytes obtained separately against a current target.
 func (r *Repository) Verify(ctx context.Context, name string, data []byte) error {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	u, err := r.refresh(ctx)
-	if err != nil {
-		return err
-	}
-	target, err := u.GetTargetInfoContext(ctx, name)
+	target, err := r.targetInfo(ctx, name)
 	if err != nil {
 		return err
 	}
 	return target.VerifyLengthHashes(data)
+}
+
+// Target refreshes metadata and returns the authenticated description of a
+// file under the repository's targets/ URL, to verify a download against with
+// [Target.Verify]. The description is a copy, so a later refresh cannot change it.
+func (r *Repository) Target(ctx context.Context, name string) (*Target, error) {
+	target, err := r.targetInfo(ctx, name)
+	if err != nil {
+		return nil, err
+	}
+	return newTarget(name, target)
+}
+
+func (r *Repository) targetInfo(ctx context.Context, name string) (*metadata.TargetFiles, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	u, err := r.refresh(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return u.GetTargetInfoContext(ctx, name)
 }

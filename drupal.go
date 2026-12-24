@@ -23,44 +23,62 @@ var version = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.+-]*$`)
 // VerifyDrupal checks the archive for the requested vendor/package and Composer's
 // version_normalized field. The archive URL is independent of the target name.
 func (r *Repository) VerifyDrupal(ctx context.Context, name, normalizedVersion string, archive []byte) error {
+	target, err := r.drupalTarget(ctx, name, normalizedVersion)
+	if err != nil {
+		return err
+	}
+	return target.VerifyLengthHashes(archive)
+}
+
+// DrupalTarget returns the authenticated description of the archive for the
+// requested vendor/package and version_normalized, found as VerifyDrupal finds it.
+func (r *Repository) DrupalTarget(ctx context.Context, name, normalizedVersion string) (*Target, error) {
+	target, err := r.drupalTarget(ctx, name, normalizedVersion)
+	if err != nil {
+		return nil, err
+	}
+	return newTarget(name+"/"+normalizedVersion, target)
+}
+
+func (r *Repository) drupalTarget(ctx context.Context, name, normalizedVersion string) (*metadata.TargetFiles, error) {
 	if !packageName.MatchString(name) || !version.MatchString(normalizedVersion) {
-		return errors.New("invalid Composer package name or normalized version")
+		return nil, errors.New("invalid Composer package name or normalized version")
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	u, err := r.refresh(ctx)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	trusted := u.GetTrustedMetadataSet()
 	path := name + "/" + normalizedVersion
 	top := trusted.Targets[metadata.TARGETS].Signed
 	if target := top.Targets[path]; target != nil {
-		return target.VerifyLengthHashes(archive)
+		return target, nil
 	}
 	if !drupalLayout(top.Delegations) || trusted.Root.Signed.ConsistentSnapshot {
-		return errors.New("unsupported Drupal delegation layout")
+		return nil, errors.New("unsupported Drupal delegation layout")
 	}
 	bins, err := r.drupalRole(ctx, &trusted, "bins", metadata.TARGETS)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	if target := bins.Targets[path]; target != nil {
-		return target.VerifyLengthHashes(archive)
+		return target, nil
 	}
 	role, err := drupalBin(bins.Delegations, path)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	leaf, err := r.drupalRole(ctx, &trusted, role, "bins")
 	if err != nil {
-		return err
+		return nil, err
 	}
 	target := leaf.Targets[path]
 	if target == nil {
-		return fmt.Errorf("missing Drupal target %s", path)
+		return nil, fmt.Errorf("missing Drupal target %s", path)
 	}
-	return target.VerifyLengthHashes(archive)
+	return target, nil
 }
 
 // PHP-TUF's fnmatch("*", path) includes slashes. Accept only Drupal's sole bins delegation.
