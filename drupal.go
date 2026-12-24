@@ -37,7 +37,7 @@ func (r *Repository) DrupalTarget(ctx context.Context, name, normalizedVersion s
 	if err != nil {
 		return nil, err
 	}
-	return newTarget(name+"/"+normalizedVersion, target), nil
+	return newTarget(name+"/"+normalizedVersion, target)
 }
 
 func (r *Repository) drupalTarget(ctx context.Context, name, normalizedVersion string) (*metadata.TargetFiles, error) {

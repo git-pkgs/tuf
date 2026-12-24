@@ -103,7 +103,7 @@ func (r *Repository) Target(ctx context.Context, name string) (*Target, error) {
 	if err != nil {
 		return nil, err
 	}
-	return newTarget(name, target), nil
+	return newTarget(name, target)
 }
 
 func (r *Repository) targetInfo(ctx context.Context, name string) (*metadata.TargetFiles, error) {

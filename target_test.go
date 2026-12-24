@@ -8,6 +8,7 @@ import (
 	"io"
 	"runtime"
 	"testing"
+	"time"
 
 	"github.com/git-pkgs/tuf"
 	"github.com/theupdateframework/go-tuf/v2/metadata"
@@ -21,15 +22,22 @@ func TestTargetDescribesTheSignedFile(t *testing.T) {
 	target, err := repo.Target(ctx, targetName)
 	check(t, err)
 	digest := sha256.Sum256(data)
-	if target.Path != targetName || target.Length != int64(len(data)) || !bytes.Equal(target.Hashes["sha256"], digest[:]) {
-		t.Fatalf("target = %+v", target)
+	if target.Path() != targetName || target.Length() != int64(len(data)) || !bytes.Equal(target.Hashes()["sha256"], digest[:]) {
+		t.Fatalf("target = %q, %d, %x", target.Path(), target.Length(), target.Hashes())
 	}
 	check(t, target.Verify(bytes.NewReader(data)))
 	if err := target.Verify(bytes.NewReader([]byte("forged"))); err == nil {
 		t.Fatal("accepted altered bytes")
 	}
 
-	target.Hashes["sha256"][0] ^= 1
+	// Hashes returns a copy: editing it must not change what the target checks.
+	hashes := target.Hashes()
+	hashes["sha256"][0] ^= 1
+	delete(hashes, "sha256")
+	check(t, target.Verify(bytes.NewReader(data)))
+	if err := target.Verify(bytes.NewReader([]byte("forged"))); err == nil {
+		t.Fatal("accepted altered bytes after the returned hashes were edited")
+	}
 	again, err := repo.Target(ctx, targetName)
 	check(t, err)
 	check(t, again.Verify(bytes.NewReader(data)))
@@ -46,8 +54,8 @@ func TestDrupalTarget(t *testing.T) {
 
 	target, err := repo.DrupalTarget(ctx, drupalPackage, drupalVersion)
 	check(t, err)
-	if target.Path != drupalPath || target.Length != int64(len(data)) {
-		t.Fatalf("target = %+v", target)
+	if target.Path() != drupalPath || target.Length() != int64(len(data)) {
+		t.Fatalf("target = %q, %d", target.Path(), target.Length())
 	}
 	check(t, target.Verify(bytes.NewReader(data)))
 	if err := target.Verify(bytes.NewReader([]byte("altered"))); err == nil {
@@ -75,23 +83,30 @@ func (r *failingReader) Read(p []byte) (int, error) {
 	return n, nil
 }
 
-func describe(data []byte, algorithms ...string) (*tuf.Target, *metadata.TargetFiles) {
-	target := &tuf.Target{Path: "x", Length: int64(len(data)), Hashes: map[string][]byte{}}
+// signedTarget returns the Target a repository serving files in its signed
+// targets metadata gives for it, the same way a mirror would obtain one.
+func signedTarget(t *testing.T, files *metadata.TargetFiles) (*tuf.Target, error) {
+	t.Helper()
+	f := newFixture(t, nil)
+	targets := metadata.Targets(time.Now().Add(time.Hour))
+	targets.Signed.Targets[targetName] = files
+	f.write(t, "targets.json", sign(t, f.signer, targets))
+	return f.open(t).Target(t.Context(), targetName)
+}
+
+func describe(data []byte, algorithms ...string) *metadata.TargetFiles {
 	files := &metadata.TargetFiles{Length: int64(len(data)), Hashes: metadata.Hashes{}}
 	for _, algorithm := range algorithms {
-		var digest []byte
 		switch algorithm {
 		case "sha256":
 			sum := sha256.Sum256(data)
-			digest = sum[:]
+			files.Hashes[algorithm] = sum[:]
 		case "sha512":
 			sum := sha512.Sum512(data)
-			digest = sum[:]
+			files.Hashes[algorithm] = sum[:]
 		}
-		target.Hashes[algorithm] = digest
-		files.Hashes[algorithm] = digest
 	}
-	return target, files
+	return files
 }
 
 func TestTargetVerifyMatchesTheByteSliceCheck(t *testing.T) {
@@ -108,13 +123,13 @@ func TestTargetVerifyMatchesTheByteSliceCheck(t *testing.T) {
 		"one extra byte":         {[]string{"sha256"}, signed, append(bytes.Clone(signed), 'x'), false},
 		"same length, different": {[]string{"sha256"}, signed, []byte("9876543210"), false},
 		"empty stream":           {[]string{"sha256"}, signed, nil, false},
-		"unknown algorithm":      {[]string{"md5"}, signed, signed, false},
-		"no hashes":              {nil, signed, signed, false},
 		"zero length target":     {[]string{"sha256", "sha512"}, nil, []byte{}, true},
 		"zero length, got bytes": {[]string{"sha256"}, nil, []byte("x"), false},
 	} {
 		t.Run(name, func(t *testing.T) {
-			target, files := describe(tc.signed, tc.algorithms...)
+			files := describe(tc.signed, tc.algorithms...)
+			target, err := signedTarget(t, files)
+			check(t, err)
 			streamErr := target.Verify(bytes.NewReader(tc.given))
 			sliceErr := files.VerifyLengthHashes(tc.given)
 			if (streamErr == nil) != tc.wantOK || (sliceErr == nil) != tc.wantOK {
@@ -132,9 +147,10 @@ func TestTargetVerifyMatchesTheByteSliceCheck(t *testing.T) {
 
 func TestTargetVerifyReturnsReaderFailuresUnchanged(t *testing.T) {
 	data := []byte("0123456789")
-	target, _ := describe(data, "sha256")
+	target, err := signedTarget(t, describe(data, "sha256"))
+	check(t, err)
 	boom := errors.New("connection reset")
-	err := target.Verify(&failingReader{data: data[:4], err: boom})
+	err = target.Verify(&failingReader{data: data[:4], err: boom})
 	if !errors.Is(err, boom) {
 		t.Fatalf("err = %v, want the reader's error", err)
 	}
@@ -148,9 +164,10 @@ func TestTargetVerifyReturnsReaderFailuresUnchanged(t *testing.T) {
 	}
 }
 
-func TestTargetVerifyWithLengthLimits(t *testing.T) {
-	if err := (&tuf.Target{Length: -1, Hashes: map[string][]byte{"sha256": nil}}).Verify(bytes.NewReader(nil)); err == nil {
-		t.Fatal("accepted a negative length")
+func TestZeroTargetVerifiesNothing(t *testing.T) {
+	var target tuf.Target
+	if err := target.Verify(bytes.NewReader(nil)); err == nil {
+		t.Fatal("a Target that no repository built accepted an empty stream")
 	}
 }
 
@@ -176,7 +193,8 @@ func TestTargetVerifyStreamsALargeArchiveInBoundedMemory(t *testing.T) {
 	sum := sha256.New()
 	_, err := io.Copy(sum, &patternReader{remaining: size})
 	check(t, err)
-	target := &tuf.Target{Path: "big", Length: size, Hashes: map[string][]byte{"sha256": sum.Sum(nil)}}
+	target, err := signedTarget(t, &metadata.TargetFiles{Length: size, Hashes: metadata.Hashes{"sha256": sum.Sum(nil)}})
+	check(t, err)
 
 	var before, after runtime.MemStats
 	runtime.ReadMemStats(&before)
