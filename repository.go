@@ -16,7 +16,7 @@ import (
 	"github.com/theupdateframework/go-tuf/v2/metadata/updater"
 )
 
-// Repository serializes updates to one trusted metadata directory.
+// Repository serializes updates to one repository's trusted metadata.
 type Repository struct {
 	mu  sync.Mutex
 	cfg *config.UpdaterConfig
