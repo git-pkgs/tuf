@@ -10,8 +10,8 @@ import (
 // state lives in a database or object storage needs no local directory for it.
 //
 // repository identifies one trusted repository: it is derived from the
-// metadata URL and the initial root, so a Store can serve several repositories
-// without their records mixing. role is a TUF role name used as an opaque key;
+// metadata URL, or the identity given to [WithIdentity], and the initial root,
+// so a Store can serve several repositories without their records mixing. role is a TUF role name used as an opaque key;
 // a delegated role's name can contain "/" or "..", so a Store backed by file
 // paths or hierarchical keys must encode it.
 //
@@ -32,11 +32,11 @@ type Store interface {
 // directory, including the root as it rotates. [Repository.Verify] needs no
 // files. [Repository.Download] still has go-tuf write the target to disk, so it
 // uses a temporary directory that is removed before it returns.
-func NewWithStore(baseURL string, root []byte, store Store, client *http.Client) (*Repository, error) {
+func NewWithStore(baseURL string, root []byte, store Store, client *http.Client, opts ...Option) (*Repository, error) {
 	if store == nil {
 		return nil, errors.New("metadata store required")
 	}
-	cfg, id, err := newConfig(baseURL, root, client)
+	cfg, id, err := newConfig(baseURL, root, client, opts)
 	if err != nil {
 		return nil, err
 	}

@@ -24,12 +24,14 @@ type Repository struct {
 }
 
 // New requires an independently trusted root and a private, persistent directory.
-// Use one Repository per directory and upstream at a time.
-func New(baseURL string, root []byte, dir string, client *http.Client) (*Repository, error) {
+// Use one Repository per directory and upstream at a time, unless [WithIdentity]
+// lets several upstreams share one history, in which case they must not refresh
+// at the same time.
+func New(baseURL string, root []byte, dir string, client *http.Client, opts ...Option) (*Repository, error) {
 	if dir == "" {
 		return nil, errors.New("trusted root and state directory required")
 	}
-	cfg, id, err := newConfig(baseURL, root, client)
+	cfg, id, err := newConfig(baseURL, root, client, opts)
 	if err != nil {
 		return nil, err
 	}
@@ -39,15 +41,58 @@ func New(baseURL string, root []byte, dir string, client *http.Client) (*Reposit
 	return &Repository{cfg: cfg}, nil
 }
 
-// The returned id names the repository's state: it changes with the metadata
-// URL or the initial root.
-func newConfig(baseURL string, root []byte, client *http.Client) (*config.UpdaterConfig, string, error) {
+// Option changes how [New] and [NewWithStore] name a repository's state.
+type Option func(*options) error
+
+type options struct{ identity string }
+
+// WithIdentity names the trusted repository separately from the URL it is
+// downloaded from, so a client that moves between endpoints serving the same
+// signed repository, such as a mirror and the original registry, keeps one
+// rollback history instead of starting a new one at each URL.
+//
+// The state is keyed by the identity and the initial root together, so the
+// identity only matters alongside the root the caller trusts. A different
+// initial root under the same identity gets its own, separate state: that
+// keeps unrelated repositories apart, and it also means that passing a newer
+// root after a verified rotation starts a new history anchored at that root,
+// with no memory of the metadata versions seen before. Callers that rotate
+// should keep passing the original root, which [Repository] follows forward
+// from the stored chain.
+//
+// The default identity is the metadata URL, which keeps the key of a caller
+// that sets no identity unchanged. An empty identity selects the default. An
+// identity with a control character is rejected. Repositories that share an
+// identity and root share state, so they must not refresh concurrently.
+func WithIdentity(identity string) Option {
+	return func(o *options) error {
+		for _, r := range identity {
+			if r < 0x20 || r == 0x7f {
+				return errors.New("repository identity must not contain control characters")
+			}
+		}
+		if identity != "" {
+			o.identity = identity
+		}
+		return nil
+	}
+}
+
+// The returned id names the repository's state: it changes with the identity,
+// which is the metadata URL unless set with [WithIdentity], or the initial root.
+func newConfig(baseURL string, root []byte, client *http.Client, opts []Option) (*config.UpdaterConfig, string, error) {
 	u, err := url.Parse(baseURL)
 	if err != nil || u.Host == "" || (u.Scheme != "https" && u.Scheme != "http") || u.RawQuery != "" || u.Fragment != "" {
 		return nil, "", errors.New("invalid TUF metadata URL")
 	}
 	if len(root) == 0 {
 		return nil, "", errors.New("trusted root required")
+	}
+	settings := options{identity: baseURL}
+	for _, opt := range opts {
+		if err := opt(&settings); err != nil {
+			return nil, "", err
+		}
 	}
 	cfg, err := config.New(baseURL, append([]byte(nil), root...))
 	if err != nil {
@@ -58,7 +103,7 @@ func newConfig(baseURL string, root []byte, client *http.Client) (*config.Update
 			return nil, "", err
 		}
 	}
-	return cfg, fmt.Sprintf("%x", sha256.Sum256(append([]byte(baseURL+"\x00"), root...))), nil
+	return cfg, fmt.Sprintf("%x", sha256.Sum256(append([]byte(settings.identity+"\x00"), root...))), nil
 }
 
 func (r *Repository) refresh(ctx context.Context) (*updater.Updater, error) {
