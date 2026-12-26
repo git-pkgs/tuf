@@ -11,9 +11,10 @@ import (
 //
 // repository identifies one trusted repository: it is derived from the
 // metadata URL, or the identity given to [WithIdentity], and the initial root,
-// so a Store can serve several repositories without their records mixing. role is a TUF role name used as an opaque key;
-// a delegated role's name can contain "/" or "..", so a Store backed by file
-// paths or hierarchical keys must encode it.
+// so a Store can serve several repositories without their records mixing. role
+// is a TUF role name used as an opaque key; a delegated role's name can contain
+// "/" or "..", so a Store backed by file paths or hierarchical keys must encode
+// it.
 //
 // Load returns an error matching [io/fs.ErrNotExist] for a record that was never
 // stored. Any other error is a storage failure and aborts the call that needed

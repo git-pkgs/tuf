@@ -24,9 +24,7 @@ type Repository struct {
 }
 
 // New requires an independently trusted root and a private, persistent directory.
-// Use one Repository per directory and upstream at a time, unless [WithIdentity]
-// lets several upstreams share one history, in which case they must not refresh
-// at the same time.
+// Use one Repository per directory and upstream at a time.
 func New(baseURL string, root []byte, dir string, client *http.Client, opts ...Option) (*Repository, error) {
 	if dir == "" {
 		return nil, errors.New("trusted root and state directory required")
@@ -51,19 +49,10 @@ type options struct{ identity string }
 // signed repository, such as a mirror and the original registry, keeps one
 // rollback history instead of starting a new one at each URL.
 //
-// The state is keyed by the identity and the initial root together, so the
-// identity only matters alongside the root the caller trusts. A different
-// initial root under the same identity gets its own, separate state: that
-// keeps unrelated repositories apart, and it also means that passing a newer
-// root after a verified rotation starts a new history anchored at that root,
-// with no memory of the metadata versions seen before. Callers that rotate
-// should keep passing the original root, which [Repository] follows forward
-// from the stored chain.
-//
-// The default identity is the metadata URL, which keeps the key of a caller
-// that sets no identity unchanged. An empty identity selects the default. An
-// identity with a control character is rejected. Repositories that share an
-// identity and root share state, so they must not refresh concurrently.
+// State is keyed by the identity and the initial root together, so a different
+// initial root, including a newer one after a rotation, starts a separate
+// history; pass the same initial root on every call to continue the existing
+// one. An empty identity defaults to the metadata URL.
 func WithIdentity(identity string) Option {
 	return func(o *options) error {
 		for _, r := range identity {
